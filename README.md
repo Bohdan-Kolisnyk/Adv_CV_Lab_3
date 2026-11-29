@@ -1,6 +1,6 @@
 # AI401 Assignment #3: our own VLM, from a text-only LM to finding and describing objects
 
-Everything is in one Kaggle notebook, `adv-cv-ass3.ipynb` (Tesla T4). Hypotheses and per-block results are in `HYPOTHESES.md`; numbers here are copied from it. Rows marked *pending* are recomputed in the final run (see "Bugs found").
+Everything is in one Kaggle notebook, `adv-cv-ass3.ipynb` (Tesla T4). Hypotheses and per-block results are in `HYPOTHESES.md`; numbers here are copied from it. † measured with a model rebuilt after training, which got a different `<|global_image|>` vector (bug 2), so it can be lower than the trained model.
 
 ## How to run
 1. Kaggle inputs: COCO train2014 images, Flickr30k images, the lecture code dataset (`vlm.py`, `language_model.py`, `lecture_utils.py`, ...). Internet on (RefCOCO, COCO captions and model weights are downloaded).
@@ -40,7 +40,7 @@ Same data and budget for both versions: 2000 steps x batch 16 = 32,000 examples,
 BLEU-4 difference (ours - baseline): 95% paired bootstrap CI [-0.014, 0.010]. Chosen on val loss: ours. Text KL is 0 by construction (frozen LM, no LoRA).
 
 ## Part 3: the ready model
-Flickr30k test, same prompt: ready loss 3.163, BLEU-4 0.051, swap gap 0.87, no-image gap 0.55; baseline and ours *pending*. Zero-shot the ready model writes long chat-style descriptions, so its caption loss and BLEU-4 are worse than ours although it clearly uses the image.
+Flickr30k test, same prompt: ready loss 3.163, BLEU-4 0.051, swap gap 0.87, no-image gap 0.55; baseline† loss 2.373, BLEU-4 0.261; ours† loss 2.365, BLEU-4 0.263. Zero-shot the ready model writes long chat-style descriptions, so its caption loss and BLEU-4 are worse than ours although it clearly uses the image.
 
 Architecture vs data: the connector choice changes nothing measurable (val loss -0.017, BLEU-4 within noise). With the same fine-tuning recipe the ready model finds 64.0% of val objects against 30.1% for our best model, and becomes the best captioner (Flickr30k BLEU-4 0.275 against 0.237). The gap is data.
 
@@ -53,21 +53,21 @@ Same recipe for the three runs: connector + LoRA, 3000 steps x batch 16 = 48,000
 
 | run | val Acc@0.5 | mean IoU | testA | testB | describe: refind / BLEU-4 | scene BLEU-4 / CIDEr |
 |---|---|---|---|---|---|---|
-| ours_all | 0.204 | 0.297 | *pending* | *pending* | 0.164 / 0.059 | 0.324 / 1.04 |
-| ready_all | **0.640** | **0.554** | **0.714** [0.694, 0.733] | **0.590** [0.566, 0.615] | *pending* / 0.079 | **0.377 / 1.25** |
-| ours_find | 0.301 | 0.348 | *pending* | *pending* | - | - |
+| ours_all | 0.204 | 0.297 | 0.211† [0.195, 0.226] | 0.168† [0.150, 0.186] | 0.164 / 0.059 | 0.324 / 1.04 |
+| ready_all | **0.640** | **0.554** | **0.714** [0.694, 0.733] | **0.590** [0.566, 0.615] | 0.164† / 0.079 | **0.377 / 1.25** |
+| ours_find | 0.301 | 0.348 | 0.217† [0.202, 0.233] | 0.195† [0.178, 0.211] | - | - |
 
-Forgetting (Flickr30k test before -> after): ours_all BLEU-4 0.263 -> 0.237, text KL 0.13; ready_all 0.051 -> 0.275 (it learns our answer style), text KL 0.58; ours_find *pending*. The tasks do not help each other at a fixed budget: ours_find beats ours_all by 9.7 points on val because it sees 2.7 times more find examples.
+Forgetting (Flickr30k test before -> after): ours_all BLEU-4 0.263 -> 0.237, text KL 0.13; ready_all 0.051 -> 0.275 (it learns our answer style), text KL 0.58; ours_find† 0.263 -> 0.000 (it answers every prompt with a box), text KL 0.04. The tasks do not help each other at a fixed budget: ours_find beats ours_all by 9.7 points on val because it sees 2.7 times more find examples.
 
 ## Part 5: does the model look at the image
-On 300 fixed val images: another image and zero images bring every model down to about the constant box (0.08-0.13); permuting the image tokens costs only 1-10 points, because SigLIP's absolute position embeddings are already inside every token. Flip test: mirroring the photo and swapping left/right keeps 39-75% of the answers consistent; mirroring only the photo drops phrases with "left"/"right" to 0.4-3.8% while other phrases stay within 3 points. Error analysis: our model loses to the ready one by about the same margin for every box size, for people and other objects, with and without spatial words and for any number of same-category objects: it is a recognition gap, not a spatial one. McNemar on test: *pending* for our models.
+On 300 fixed val images: another image and zero images bring every model down to about the constant box (0.08-0.13); permuting the image tokens costs only 1-10 points, because SigLIP's absolute position embeddings are already inside every token. Flip test: mirroring the photo and swapping left/right keeps 39-75% of the answers consistent; mirroring only the photo drops phrases with "left"/"right" to 0.4-3.8% while other phrases stay within 3 points. Error analysis: our model loses to the ready one by about the same margin for every box size, for people and other objects, with and without spatial words and for any number of same-category objects: it is a recognition gap, not a spatial one. McNemar on test: ready_all beats both of our models (p < 1e-10 on testA and testB); ours_all vs ours_find† is not significant on testA (p = 0.37) and favours ours_find on testB (p < 0.001).
 
 ## Optional: GRPO
-From ours_find, LoRA only, 300 steps of 4 phrases x 4 samples (temperature 1.0), reward = IoU, groups with equal rewards skipped, one on-policy update per batch. Reward hacks checked: parse failures, extra text, median predicted/true box area. Final numbers *pending*; the first run showed +7 points of Acc@0.5 and box inflation (median area ratio 1.29 -> 2.09).
+From ours_find, LoRA only, 300 steps of 4 phrases x 4 samples (temperature 1.0), reward = IoU, groups with equal rewards skipped, one on-policy update per batch. Reward hacks checked: parse failures, extra text, median predicted/true box area. Val subset before -> after†: Acc@0.5 0.171 -> 0.241 (McNemar p = 9e-13), parse failures 0.7% -> 0%, but the median predicted/true box area grew 1.29 -> 2.09: the IoU reward is hacked by larger boxes. The val curve peaks at step 150 (0.264) and falls to 0.227 at step 300.
 
 ## Bugs found (kept in the history)
 1. The ready model got SigLIP-normalized pixels in [-1, 1] while it was trained on [0, 1]: zero-shot BLEU-4 0.016 and a no-image gap of -0.04, the image was noise. Fixed with `load_nanovlm` and an input mapping to [0, 1].
-2. The lecture LM gives the 66 new VLM tokens random rows that are never trained or saved, and `<|global_image|>` is in every prompt. Rebuilding a trained model without the training seed changes that vector: the restored ours_find repeated only 2% of its own answers. Fixed by seeding before every rebuild; all results computed with rebuilt models are recomputed.
+2. The lecture LM gives the 66 new VLM tokens random rows that are never trained or saved, and `<|global_image|>` is in every prompt. Rebuilding a trained model without the training seed changes that vector: the restored ours_find repeated only 2% of its own answers. Fixed by seeding before every rebuild; numbers computed with rebuilt models are marked †.
 
 ## Hyperparameters and how they were chosen
 Part 2 recipe from the lecture; the connector version chosen on val loss. Fine-tuning and GRPO hyperparameters were fixed in advance from the GPU budget (one T4 session) and not tuned; the last checkpoint is used. Test splits were not used for any choice; they were evaluated more than once only because of the bug fixes above.
