@@ -130,3 +130,22 @@ Why: people are large and frequent in training; phrases of one image are correla
 Hypothesis: our model loses to the ready one mostly on small objects and on images with several objects of the same category.
 Predicted outcome: the largest gap (ready minus ours) in the small-box third and in images with 3 or more objects of the same category.
 Why: these cases need fine spatial detail and relations between objects, which the ready model learned from far more grounding data.
+
+## Block 5: GRPO with an IoU reward (optional part)
+
+Setup: start from ours_find (the best fine-tuned model on val Acc@0.5), train only the LoRA weights, connector frozen. Each step takes 4 train phrases of the same prompt length and samples 4 answers per phrase at temperature 1.0 (16 samples). Reward is the IoU of the parsed box with the true box (0 if the answer cannot be parsed). Advantage is (r - group mean) / group std; groups with equal rewards are skipped. One on-policy update per batch, so the probability ratio is 1 and no clipping or KL term is needed. 300 steps, lr 2e-5. The val curve is measured on 512 fixed val phrases every 50 steps; before/after is measured on the 300 fixed val images of Block 4.
+
+### H5.1 Accuracy
+Hypothesis: GRPO gives a small gain.
+Predicted outcome: val Acc@0.5 up by 1 to 4 points, mean IoU up by 0.01 to 0.04; McNemar before/after p below 0.05 only if the gain is at least 2 points.
+Why: the reward is the evaluation metric itself, but 300 steps x 16 samples is about 5,000 samples, a tenth of the supervised budget.
+
+### H5.2 Learning signal
+Hypothesis: almost all groups carry a signal.
+Predicted outcome: at least 80% of groups kept (not all rewards equal).
+Why: the IoU reward is continuous, so equal rewards need four identical boxes or four complete misses; at temperature 1.0 the digit tokens vary.
+
+### H5.3 Reward hacks
+Hypothesis: no reward hacking within 300 steps.
+Predicted outcome: parse failures stay at 0%, extra-text cases stay at 0%, the median ratio of predicted to true box area stays within 0.85 to 1.15.
+Why: IoU punishes both too large and too small boxes and an unparseable answer gets 0, so the cheap hacks of a validity bonus are not available here; the model can only gain by placing boxes better.
