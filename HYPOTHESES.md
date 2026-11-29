@@ -83,6 +83,23 @@ Hypothesis: the ready model is slightly more sensitive to token order than ours.
 Predicted outcome: permuted-token gap 0.02 to 0.3 nats, versus below 0.01 for ours and the baseline.
 Why: its training data includes grounding and OCR-like tasks where layout matters, but captioning still mostly needs content.
 
+### Result
+Numbers marked "pending" come from runs that rebuilt our models without the training seed (see Block 3, bug 2) and are recomputed in the final run.
+
+First attempt (bug 1): the ready model got SigLIP-normalized pixels in [-1, 1], while the nanoVLM checkpoint was trained on pixels in [0, 1]. It gave BLEU-4 0.016 and a no-image gap of -0.04: the image was noise for the model. Fixed by loading it with `load_nanovlm` of the lecture code and mapping the inputs back to [0, 1].
+
+Ready model on Flickr30k test after the fix: loss 3.163, BLEU-4 0.051, swap gap 0.869, permuted gap 0.000, no-image gap 0.546. Baseline and ours on the same test split: pending (Part 2 val: loss 2.413 / 2.396, BLEU-4 0.266 / 0.263).
+
+**H2.1: wrong.** The caption loss of the ready model is higher, not lower (3.16 against about 2.4), and the swap gap is 0.87, not above 1.5. Zero-shot, the ready model answers "Describe the image." with long chat-style descriptions, so a short Flickr30k caption is unlikely under it: the loss is dominated by style, not by the image. After the same fine-tuning as ours it becomes the best captioner (Flickr30k BLEU-4 0.275, swap gap 1.26, Block 3).
+
+**H2.2: confirmed in direction, wrong in size.** BLEU-4 is 0.21 below the baseline, more than the predicted -0.10. The style mismatch is larger than expected.
+
+**H2.3: confirmed.** The connector choice changes the val caption loss by 0.017 and BLEU-4 by less than its noise (95% CI of the difference [-0.014, 0.010]). Data changes everything: with the same fine-tuning recipe the ready model finds 64.0% of the val objects against 20.4% (ours, three tasks) and 30.1% (ours, find only). A zero-shot caption comparison alone would have said the opposite, because of the style mismatch.
+
+**H2.4: wrong.** The permuted-token gap of the ready model is 0.000, like ours. Captioning does not need token order for either model.
+
+Training data of the ready model: nanoVLM-460M-8k was most likely trained on FineVision (24M samples from about 200 public sources; the FineVision paper trains a 460M nanoVLM with 8k packing). FineVision includes COCO-derived subsets. All RefCOCO val/testA/testB images are COCO train2014 images, so the ready model has probably seen our test photos with other annotations (captions, questions), though not our boxes and phrases; RefCOCO itself was not found in the source list we checked, and Flickr30k membership is not confirmed. Its advantage on our test photos may partly come from having seen them.
+
 ## Block 3: fine-tuning for finding and describing objects (Part 4)
 
 Setup (identical for all three runs): connector + LoRA r=8, alpha=16 on q/k/v/o projections of every LM layer, 3000 steps, batch 16 (48,000 examples), AdamW, peak lr 2e-4 with warmup and cosine decay, fp16 autocast, one seed. Boxes are written as integers on a 0-999 grid as text. Train data: RefCOCO train phrases (find, describe the object) and COCO captions of RefCOCO train images (describe the scene). Runs: ours_all (our Part 2 model, three tasks), ready_all (ready model, three tasks), ours_find (our model, find only).
@@ -106,6 +123,23 @@ Why: the format is a fixed template with 4 numbers, and every training answer fo
 Hypothesis: fine-tuning hurts Flickr30k captioning a little, ours_find the most.
 Predicted outcome: Flickr30k BLEU-4 drops by 0.01 to 0.05 for the three-task runs and by more for ours_find; text KL between 0.01 and 0.2 nats.
 Why: the scene-caption task keeps the captioning skill alive in the three-task runs; LoRA changes the LM, so text-only answers change slightly.
+
+### Result
+| run | val Acc@0.5 | mean IoU | parse failures | GPU min | trainable |
+|---|---|---|---|---|---|
+| ours_all | 0.204 | 0.297 | 0% | 70 | 5.51M |
+| ready_all | 0.640 | 0.554 | 0% | 38 | 13.43M |
+| ours_find | 0.301 | 0.348 | 0% | 71 | 5.51M |
+
+Bug 2 found after the runs: the lecture LM gives the 66 new VLM tokens random rows N(0, 0.02) that are never trained or saved, and `<|global_image|>` is in every prompt. Rebuilding our model without the training seed gave it a different global-image vector: the restored ours_find repeated only 2% of its own val answers (Acc 0.281 -> 0.148 on the same phrases). All val numbers above were computed with the models in memory right after training and are valid. Test numbers of our models, forgetting of ours_find and the GRPO block are recomputed with the seed fixed.
+
+**H3.1: confirmed.** ready_all 0.640 (predicted 0.45-0.65), ours_all 0.204 (predicted 0.20-0.40, at the bottom).
+
+**H3.2: confirmed in direction, wrong in size.** ours_find beats ours_all by 9.7 points, not 0-5. With 3000 steps ours_all sees about 17.7k find examples against 48k: at a fixed budget the other tasks mostly take examples away from finding.
+
+**H3.3: confirmed.** 0% parse failures for all three runs, and the parser never needed to recover extra text, missing numbers or swapped corners: every answer is exactly "[x1, y1, x2, y2]".
+
+**H3.4: partly confirmed.** ours_all: Flickr30k BLEU-4 0.263 -> 0.237, loss 2.365 -> 2.502, text KL 0.131 (all in the predicted ranges). ready_all improves instead of forgetting (BLEU-4 0.051 -> 0.275, loss 3.16 -> 2.24) because fine-tuning teaches it our answer style; its text KL 0.583 is above the predicted 0.2. ours_find: pending.
 
 ## Block 4: does the model look at the image (Part 5)
 
@@ -131,6 +165,28 @@ Hypothesis: our model loses to the ready one mostly on small objects and on imag
 Predicted outcome: the largest gap (ready minus ours) in the small-box third and in images with 3 or more objects of the same category.
 Why: these cases need fine spatial detail and relations between objects, which the ready model learned from far more grounding data.
 
+### Result
+Val subset (300 images, 2,114 phrases), Acc@0.5:
+
+| | ours_all | ready_all | ours_find |
+|---|---|---|---|
+| true image | 0.200 | 0.652 | 0.286 |
+| another image | 0.089 | 0.078 | 0.085 |
+| permuted tokens | 0.189 | 0.549 | 0.223 |
+| zeros | 0.134 | 0.135 | 0.111 |
+| constant box | 0.091 | 0.091 | 0.091 |
+| flip + swap words, consistent | 0.392 | 0.747 | 0.470 |
+| mirror only, left/right phrases | 0.004 (true 0.243) | 0.038 (0.692) | 0.004 (0.372) |
+| mirror only, other phrases | 0.183 (true 0.161) | 0.595 (0.616) | 0.234 (0.208) |
+
+**H4.1: partly confirmed.** Another image and zeros fall to within 5 points of the constant box, so all models use the image. Permuted tokens do not halve the accuracy (-1 to -10 points). SigLIP adds absolute position embeddings to the patches before its 12 blocks, so every image token already carries its position; the order of the tokens in the LM sequence is redundant.
+
+**H4.2: confirmed.** Mirroring only the photo drops phrases with "left"/"right" to 0.4-3.8% while other phrases change by less than 3 points. Consistency under the label-preserving flip is 39-75% (ours_all is below the predicted 50%).
+
+**H4.3: confirmed for the ready model, pending for ours.** ready_all testA 0.714 [0.694, 0.733], testB 0.590 [0.566, 0.615]. The image bootstrap interval is 1.5-1.8 times wider than the binomial one (val and test).
+
+**H4.4: wrong.** Our model does not lose mostly on small objects or crowded images: the gap to the ready model is about the same in every size third (-0.37 / -0.47 / -0.47) and every same-category count (-0.45 / -0.48 / -0.38). It loses everywhere, because it does not recognize objects as well; small objects are hard for both models.
+
 ## Block 5: GRPO with an IoU reward (optional part)
 
 Setup: start from ours_find (the best fine-tuned model on val Acc@0.5), train only the LoRA weights, connector frozen. Each step takes 4 train phrases of the same prompt length and samples 4 answers per phrase at temperature 1.0 (16 samples). Reward is the IoU of the parsed box with the true box (0 if the answer cannot be parsed). Advantage is (r - group mean) / group std; groups with equal rewards are skipped. One on-policy update per batch, so the probability ratio is 1 and no clipping or KL term is needed. 300 steps, lr 2e-5. The val curve is measured on 512 fixed val phrases every 50 steps; before/after is measured on the 300 fixed val images of Block 4.
@@ -149,3 +205,6 @@ Why: the IoU reward is continuous, so equal rewards need four identical boxes or
 Hypothesis: no reward hacking within 300 steps.
 Predicted outcome: parse failures stay at 0%, extra-text cases stay at 0%, the median ratio of predicted to true box area stays within 0.85 to 1.15.
 Why: IoU punishes both too large and too small boxes and an unparseable answer gets 0, so the cheap hacks of a validity bonus are not available here; the model can only gain by placing boxes better.
+
+### Result
+Pending: the first GRPO run started from a mis-restored ours_find (Block 3, bug 2). In that run before -> after on the val subset: Acc@0.5 0.171 -> 0.241 (McNemar p = 9e-13), 98.6% groups kept, parse failures 0.7% -> 0%, but the median predicted/true box area grew 1.29 -> 2.09, a sign that the IoU reward pushes towards larger boxes. Final numbers come from the run with the seed fixed.
