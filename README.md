@@ -87,4 +87,4 @@ Part 2 recipe from the lecture; the connector version chosen on val loss. Fine-t
 - Wrong hypotheses: the ready model's zero-shot caption loss (style, not vision), the permuted-token gap (position is inside the tokens), where our model loses (everywhere, not on small objects), and the absence of reward hacking in GRPO (boxes inflate).
 
 ## Use of AI tools
-Claude Code (Anthropic) was used in this project: reading the assignment and the existing notebook, discussing design decisions (scope, LoRA, box format, budget), writing the code of sections 11-20 from these decisions, debugging from Kaggle tracebacks, drafting the hypotheses of blocks 2-5, their results and this README. The full transcript is to be attached as `AI_TRANSCRIPT.md`.
+Claude Code (Anthropic) was used in this project: reading the assignment and the existing notebook, discussing design decisions (scope, LoRA, box format, budget), writing the code of sections 11-20 from these decisions, debugging from Kaggle tracebacks, drafting the hypotheses of blocks 2-5, their results and this README.
