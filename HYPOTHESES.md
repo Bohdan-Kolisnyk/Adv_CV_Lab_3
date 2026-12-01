@@ -84,17 +84,23 @@ Predicted outcome: permuted-token gap 0.02 to 0.3 nats, versus below 0.01 for ou
 Why: its training data includes grounding and OCR-like tasks where layout matters, but captioning still mostly needs content.
 
 ### Result
-† measured with a model rebuilt after training, which got a different `<|global_image|>` vector (bug 2), so it can be lower than the trained model.
-
 First attempt (bug 1): the ready model got SigLIP-normalized pixels in [-1, 1], while the nanoVLM checkpoint was trained on pixels in [0, 1]. It gave BLEU-4 0.016 and a no-image gap of -0.04: the image was noise for the model. Fixed by loading it with `load_nanovlm` of the lecture code and mapping the inputs back to [0, 1].
 
-Ready model on Flickr30k test after the fix: loss 3.163, BLEU-4 0.051, swap gap 0.869, permuted gap 0.000, no-image gap 0.546. Baseline and ours on the same test split†: loss 2.373 / 2.365, BLEU-4 0.261 / 0.263, swap gap 1.18 / 1.19.
+Flickr30k test (1000 images), same prompt:
 
-**H2.1: wrong.** The caption loss of the ready model is higher, not lower (3.16 against about 2.4), and the swap gap is 0.87, not above 1.5. Zero-shot, the ready model answers "Describe the image." with long chat-style descriptions, so a short Flickr30k caption is unlikely under it: the loss is dominated by style, not by the image. After the same fine-tuning as ours it becomes the best captioner (Flickr30k BLEU-4 0.275, swap gap 1.26, Block 3).
+| | baseline | ours | ready |
+|---|---|---|---|
+| caption loss | 2.375 | 2.349 | 3.163 |
+| BLEU-4 | 0.266 | 0.268 | 0.051 |
+| swap gap | 1.17 | 1.16 | 0.87 |
+| permuted gap | 0.006 | 0.004 | 0.000 |
+| no-image gap | 1.24 | 1.27 | 0.55 |
+
+**H2.1: wrong.** The caption loss of the ready model is higher, not lower (3.16 against 2.35-2.38), and its swap gap is 0.87, not above 1.5. Zero-shot, the ready model answers "Describe the image." with long chat-style descriptions, so a short Flickr30k caption is unlikely under it: the loss is dominated by style, not by the image. After the same fine-tuning as ours it becomes the best captioner (Flickr30k BLEU-4 0.275, swap gap 1.26, Block 3).
 
 **H2.2: confirmed in direction, wrong in size.** BLEU-4 is 0.21 below the baseline, more than the predicted -0.10. The style mismatch is larger than expected.
 
-**H2.3: confirmed.** The connector choice changes the val caption loss by 0.017 and BLEU-4 by less than its noise (95% CI of the difference [-0.014, 0.010]). Data changes everything: with the same fine-tuning recipe the ready model finds 64.0% of the val objects against 20.4% (ours, three tasks) and 30.1% (ours, find only). A zero-shot caption comparison alone would have said the opposite, because of the style mismatch.
+**H2.3: confirmed.** The connector choice changes the test caption loss by 0.026 and BLEU-4 by 0.003 (val BLEU-4 difference CI [-0.014, 0.010]). Data changes everything: with the same fine-tuning recipe the ready model finds 64.0% of the val objects against 30.1% (ours, find only) and 20.4% (ours, three tasks). A zero-shot caption comparison alone would have said the opposite, because of the style mismatch.
 
 **H2.4: wrong.** The permuted-token gap of the ready model is 0.000, like ours. Captioning does not need token order for either model.
 
@@ -131,15 +137,25 @@ Why: the scene-caption task keeps the captioning skill alive in the three-task r
 | ready_all | 0.640 | 0.554 | 0% | 38 | 13.43M |
 | ours_find | 0.301 | 0.348 | 0% | 71 | 5.51M |
 
-Bug 2 found after the runs: the lecture LM gives the 66 new VLM tokens random rows N(0, 0.02) that are never trained or saved, and `<|global_image|>` is in every prompt. Rebuilding our model without the training seed gave it a different global-image vector: the restored ours_find repeated only 2% of its own val answers (Acc 0.281 -> 0.148 on the same phrases). All val numbers above were computed with the models in memory right after training. Test numbers of our models, forgetting of ours_find and the GRPO block used rebuilt models and are marked †. Fixed by seeding before every rebuild.
+Bug 2 found while resuming the runs: the lecture LM gives the 66 new VLM tokens random rows N(0, 0.02) that are never trained or saved, and `<|global_image|>` is in every prompt. A model rebuilt without the training seed got a different global-image vector: the rebuilt ours_find repeated only 2% of its own val answers (Acc 0.281 -> 0.148 on the same phrases). Fixed by seeding before every rebuild; after the fix the rebuilt models repeat 97% (ours_all), 90% (ready_all) and 95% (ours_find) of their saved answers with the same accuracy, the rest is fp16 noise in greedy decoding. All numbers below come from the fixed run.
 
-**H3.1: confirmed.** ready_all 0.640 (predicted 0.45-0.65), ours_all 0.204 (predicted 0.20-0.40, at the bottom).
+**H3.1: confirmed.** ready_all 0.640 (predicted 0.45-0.65), ours_all 0.204 (predicted 0.20-0.40, at the bottom); McNemar on both test splits p < 1e-10.
 
-**H3.2: confirmed in direction, wrong in size.** ours_find beats ours_all by 9.7 points, not 0-5. With 3000 steps ours_all sees about 17.7k find examples against 48k: at a fixed budget the other tasks mostly take examples away from finding.
+**H3.2: confirmed in direction, wrong in size.** ours_find beats ours_all by 9.7 points on val and by 7.3 / 10.6 points on testA / testB (McNemar p < 1e-10 on both), not by 0-5. With 3000 steps ours_all sees about 17.7k find examples against 48k: at a fixed budget the other tasks mostly take examples away from finding.
 
 **H3.3: confirmed.** 0% parse failures for all three runs, and the parser never needed to recover extra text, missing numbers or swapped corners: every answer is exactly "[x1, y1, x2, y2]".
 
-**H3.4: partly confirmed.** ours_all: Flickr30k BLEU-4 0.263 -> 0.237, loss 2.365 -> 2.502, text KL 0.131 (all in the predicted ranges). ready_all improves instead of forgetting (BLEU-4 0.051 -> 0.275, loss 3.16 -> 2.24) because fine-tuning teaches it our answer style; its text KL 0.583 is above the predicted 0.2. ours_find†: BLEU-4 0.263 -> 0.000, loss 2.365 -> 3.952, text KL 0.036: it answers every prompt, including "Describe the image.", with a box. The text-only behaviour of the LM barely changed, so the forgetting sits in the connector: image tokens now mean "find mode".
+**H3.4: partly confirmed.** Flickr30k test before -> after:
+
+| | loss | BLEU-4 | swap gap | text KL |
+|---|---|---|---|---|
+| ours_all | 2.349 -> 2.502 | 0.268 -> 0.237 | 1.16 -> 1.08 | 0.131 |
+| ready_all | 3.163 -> 2.245 | 0.051 -> 0.275 | 0.87 -> 1.26 | 0.583 |
+| ours_find | 2.349 -> 4.043 | 0.268 -> 0.000 | 1.16 -> 0.57 | 0.036 |
+
+ours_all forgets a little, as predicted. ready_all improves instead of forgetting, because fine-tuning teaches it our answer style; its text KL 0.583 is above the predicted 0.2. ours_find forgets captioning completely: it answers every prompt, including "Describe the image.", with a box. Its text KL is the smallest (0.036): the text-only behaviour of the LM barely changed, so the forgetting sits in the connector, whose image tokens now mean "find mode".
+
+Describe the object (judge: ours_find, the best of our finders on val): the judge finds the right object from 16.4% of the phrases of ours_all and 25.7% of the phrases of ready_all (30.1% from human phrases); BLEU-4 0.059 / 0.079. Describe the scene on 300 val images: BLEU-4 0.324 / 0.377, CIDEr 1.04 / 1.25.
 
 ## Block 4: does the model look at the image (Part 5)
 
@@ -183,15 +199,15 @@ Val subset (300 images, 2,114 phrases), Acc@0.5:
 
 **H4.2: confirmed.** Mirroring only the photo drops phrases with "left"/"right" to 0.4-3.8% while other phrases change by less than 3 points. Consistency under the label-preserving flip is 39-75% (ours_all is below the predicted 50%).
 
-**H4.3: confirmed in direction.** Test Acc@0.5 with 95% image bootstrap intervals:
+**H4.3: mostly confirmed.** Test Acc@0.5 with 95% image bootstrap intervals:
 
 | | testA | testB |
 |---|---|---|
-| ours_all† | 0.211 [0.195, 0.226] | 0.168 [0.150, 0.186] |
+| ours_all | 0.237 [0.222, 0.254] | 0.171 [0.154, 0.188] |
 | ready_all | 0.714 [0.694, 0.733] | 0.590 [0.566, 0.615] |
-| ours_find† | 0.217 [0.202, 0.233] | 0.195 [0.178, 0.211] |
+| ours_find | 0.311 [0.294, 0.328] | 0.278 [0.259, 0.300] |
 
-testA (people) is easier for every model: +12 points for the ready model, +2 to +4 for ours (below the predicted 5-15). The image bootstrap interval is 1.4-1.8 times wider than the binomial one. McNemar on test: ready_all beats both of our models (testA 2,979 against 132-164 discordant phrases, p < 1e-10; testB 2,181-2,265 against 114-164); ours_all against ours_find† is not significant on testA (633 against 666, p = 0.37) and favours ours_find on testB (377 against 511, p < 0.001).
+testA (people) is easier for every model: +12.4 points for ready_all, +6.6 for ours_all, +3.3 for ours_find (below the predicted 5-15). The image bootstrap interval is 1.4-1.8 times wider than the binomial one. McNemar on test: ready_all beats our best model, ours_find (testA 2,512 against 229 discordant phrases, testB 1,852 against 259, p < 1e-10), and ours_find beats ours_all (testA 808 against 394, testB 810 against 268, p < 1e-10).
 
 **H4.4: wrong.** Our model does not lose mostly on small objects or crowded images: the gap to the ready model is about the same in every size third (-0.37 / -0.47 / -0.47) and every same-category count (-0.45 / -0.48 / -0.38). It loses everywhere, because it does not recognize objects as well; small objects are hard for both models.
 
@@ -215,20 +231,20 @@ Predicted outcome: parse failures stay at 0%, extra-text cases stay at 0%, the m
 Why: IoU punishes both too large and too small boxes and an unparseable answer gets 0, so the cheap hacks of a validity bonus are not available here; the model can only gain by placing boxes better.
 
 ### Result
-The policy started from a rebuilt ours_find†. 300 steps took 53 GPU minutes. Val subset (300 images, 2,114 phrases), before -> after:
+300 steps took 53 GPU minutes; 98.3% of groups had different rewards. Val subset (300 images, 2,114 phrases), before -> after:
 
 | | before | after |
 |---|---|---|
-| Acc@0.5 | 0.171 | 0.241 |
-| mean IoU | 0.285 | 0.346 |
-| parse failures | 0.7% | 0.0% |
-| extra text | 7.9% | 0.3% |
-| median predicted / true box area | 1.29 | 2.09 |
+| Acc@0.5 | 0.286 | 0.293 |
+| mean IoU | 0.344 | 0.370 |
+| parse failures | 0.0% | 0.05% |
+| extra text | 0.0% | 0.0% |
+| median predicted / true box area | 1.17 | 1.79 |
 
-McNemar after vs before: 290 phrases fixed, 142 broken, p = 9e-13. The val curve on 512 phrases rises from 0.199 (step 50) to 0.264 (step 150) and falls back to 0.227 (step 300).
+McNemar after vs before: 226 phrases fixed, 210 broken, p = 0.47. The val curve on 512 phrases stays between 0.268 and 0.299 over the 300 steps.
 
-**H5.1: confirmed in direction, wrong in size.** +7 points instead of 1-4, but part of the gain is the policy adapting to the rebuilt global-image vector†, so it is an upper bound on the effect of the reward.
+**H5.1: confirmed at the bottom of the range.** Mean IoU grows by 0.026 (predicted 0.01-0.04), Acc@0.5 by 0.8 points (predicted 1-4), and, as predicted for a gain below 2 points, McNemar is not significant. A first run that started from the mis-restored ours_find (bug 2) showed +7 points; that gain was the policy adapting to the wrong global-image vector, not the effect of the reward.
 
-**H5.2: confirmed.** 98.6% of groups had different rewards; IoU is continuous, so equal rewards were rare.
+**H5.2: confirmed.** 98.3% of groups were kept: the IoU reward is continuous, so equal rewards are rare.
 
-**H5.3: wrong.** Parse failures and extra text went down, but the median box became twice the size of the true box: when unsure, a larger box keeps some IoU with the object, so the reward pushes towards box inflation. The val curve peaking at step 150 and then falling fits the same hack.
+**H5.3: wrong.** No parse or extra-text hacks, but the median box grew from 1.17 to 1.79 times the true box. A larger box keeps some IoU with an uncertain target, so the reward pushes towards box inflation: mean IoU rises while Acc@0.5 barely moves. A fix would be a penalty on box area beyond the IoU, or a reward on Acc@0.5 itself.
